@@ -239,7 +239,7 @@
 
   <div class="speech" id="speech" role="status"></div>
 
-  <div class="hint">拖动旋转 · 双指或滚轮放大 · 点奶蛙逗逗它 · 下面按钮换形象 · 点 ♡ 看奶蛙变爱心</div>
+  <div class="hint">拖动旋转 · 双指或滚轮放大 · 点奶蛙逗逗它 · 点树顶 ★ 全员蹦迪 · 点 ♡ 看奶蛙变爱心</div>
 </main>
 
 <div class="controls">
@@ -257,7 +257,7 @@
     <button class="btn heart" id="heartBtn" type="button" aria-pressed="false">♡ 变爱心</button>
     <button class="btn" id="zoomBtn" type="button" aria-pressed="false">🔍 放大看看</button>
     <button class="btn" id="burstBtn" type="button">✨ 撒一把星光</button>
-    <button class="btn on" id="musicBtn" type="button" aria-pressed="true">🎵 圣诞音乐开着</button>
+    <button class="btn on" id="musicBtn" type="button" aria-pressed="true">🎵 派对圣诞乐开着</button>
     <button class="btn on" id="snowBtn" type="button" aria-pressed="true">❄️ 下雪中</button>
   </div>
 </div>
@@ -382,6 +382,19 @@
   var angle = 0, dragVel = 0;
   var snowOn = true;
   var zoomTarget = 1, zoomCur = 1;
+  /* party mode (star tap): all frogs bounce/shake together for a few seconds */
+  var partyStart = -1, partyUntil = -1;
+  var PARTY_MS = 4200;
+  var starSX = -999, starSY = -999, starSR = 0;
+  /* occasional meteor + star-rain */
+  var meteors = [];
+  var starRain = [];
+  var nextMeteorAt = 3.5;
+  var nextRainAt = 7;
+  /* light sweep that travels down the tree every few seconds */
+  var nextSweepAt = 2.2;
+  var sweepStart = -1;
+  var SWEEP_MS = 1350;
 
   /* heart morph state: 0 = tree, 1 = heart */
   var morph = 0, morphFrom = 0, morphTarget = 0, morphStart = 0;
@@ -412,6 +425,10 @@
           sp: 0.7 + Math.random()*1.1,
           form: FORM_KEYS[Math.floor(Math.random()*FORM_KEYS.length)],
           popStart: -1,
+          hopStart: -1,
+          nextHop: 0.8 + Math.random()*6.5,
+          wigStart: -1,
+          nextWig: 1.5 + Math.random()*7,
           heartIdx: -1,
           delay: Math.random() * 0.3,
           sx: -999, sy: -999, sr: 0, sz: 0,
@@ -447,7 +464,9 @@
         col: crystal ? CRYSTAL_COLORS[i % CRYSTAL_COLORS.length]
                      : ORN_COLORS[Math.floor(Math.random()*ORN_COLORS.length)],
         crystal: crystal,
-        ph: Math.random()*Math.PI*2, sp: 0.8 + Math.random()*1.4
+        ph: Math.random()*Math.PI*2, sp: 0.8 + Math.random()*1.4,
+        sparkStart: -1,
+        nextSpark: 1 + Math.random()*5
       });
     }
   }
@@ -590,8 +609,39 @@
     zoomCur += (zoomTarget - zoomCur) * 0.09;
     if (Math.abs(zoomTarget - zoomCur) < 0.001) zoomCur = zoomTarget;
 
-    angle += (reduced ? 0.0012 : 0.0038) * (1 - morph) + dragVel * (1 - morph);
+    /* party envelope: quick in, gentle out */
+    var partyOn = partyUntil > 0 && now < partyUntil && !reduced;
+    var partyEnv = 0;
+    if (partyOn){
+      var pProg = (now - partyStart) / PARTY_MS;
+      partyEnv = Math.min(1, pProg * 6) * (pProg > 0.72 ? Math.max(0, 1 - (pProg - 0.72) / 0.28) : 1);
+    } else if (partyUntil > 0 && now >= partyUntil){ partyUntil = -1; }
+    var spinBoost = partyOn ? 2.6 : 1;
+
+    angle += (reduced ? 0.0012 : 0.0038 * spinBoost) * (1 - morph) + dragVel * (1 - morph);
     dragVel *= 0.95;
+
+    /* light sweep scheduler */
+    if (!reduced && sweepStart < 0 && time > nextSweepAt){ sweepStart = now; nextSweepAt = time + 5.5 + Math.random()*4; }
+    var sweepY = -9999, sweepOn = false;
+    if (sweepStart > 0){
+      var swP = (now - sweepStart) / SWEEP_MS;
+      if (swP >= 1){ sweepStart = -1; }
+      else { sweepOn = true; sweepY = (H*0.08) + swP * (H*0.78); }
+    }
+    /* meteor + star-rain schedulers (kept sparse for mobile perf) */
+    if (!reduced && time > nextMeteorAt){
+      nextMeteorAt = time + 6 + Math.random()*7;
+      meteors.push({ x: W*(0.15+Math.random()*0.6), y: H*(0.04+Math.random()*0.14), vx: -(2.6+Math.random()*2.2), vy: 1.5+Math.random()*1.1, life: 1 });
+      if (meteors.length > 2) meteors.shift();
+    }
+    if (!reduced && time > nextRainAt){
+      nextRainAt = time + 9 + Math.random()*8;
+      for (var ri = 0; ri < 16; ri++){
+        starRain.push({ x: W*(0.2+Math.random()*0.6), y: -10 - Math.random()*70, vy: 1.1+Math.random()*1.6, vx: (Math.random()-0.5)*0.5, life: 1, size: 1+Math.random()*1.8, col: ORN_COLORS[ri % ORN_COLORS.length] });
+      }
+      if (starRain.length > 40) starRain.splice(0, starRain.length - 40);
+    }
 
     /* background star dust */
     ctx.fillStyle = '#ffffff';
@@ -609,7 +659,8 @@
         var fl2 = snows[s];
         fl2.y += fl2.vy * (reduced ? 0.4 : 1);
         if (fl2.y > 1.02){ fl2.y = -0.02; fl2.x = Math.random(); }
-        var sx2 = fl2.x * W + Math.sin(time*0.7 + fl2.ph) * fl2.sway * 0.4;
+        var wind = Math.sin(time*0.35) * 10 + Math.sin(time*0.9 + fl2.ph) * 4;
+        var sx2 = fl2.x * W + Math.sin(time*0.7 + fl2.ph) * fl2.sway * 0.75 + wind;
         ctx.globalAlpha = 0.35 + 0.4*Math.abs(Math.sin(time + fl2.ph));
         ctx.beginPath(); ctx.arc(sx2, fl2.y * H, fl2.r, 0, Math.PI*2); ctx.fill();
       }
@@ -617,8 +668,10 @@
     }
 
     /* ---- world (zoomed around the centre) ---- */
+    var worldShakeX = partyOn ? Math.sin(time*31) * 3.2 * partyEnv : 0;
+    var worldShakeY = partyOn ? Math.abs(Math.sin(time*15.5)) * -3.5 * partyEnv : 0;
     ctx.save();
-    ctx.translate(cx, midY); ctx.scale(zoomCur, zoomCur); ctx.translate(-cx, -midY);
+    ctx.translate(cx + worldShakeX, midY + worldShakeY); ctx.scale(zoomCur, zoomCur); ctx.translate(-cx, -midY);
 
     /* warm golden halo behind the whole tree */
     var haloG = ctx.createRadialGradient(cx, midY, 10, cx, midY, treeH * 0.85);
@@ -747,7 +800,7 @@
         var bobY = Math.sin(time * p.sp * 2 + p.ph) * bobAmp * (1 - lp * 0.5);
         var squash = 1 + (reduced ? 0 : 0.045 * Math.sin(time * p.sp * 2 + p.ph + 1.2));
         var tilt = lerp(Math.sin(p.a + angle) * 0.07, Math.sin(time * 0.9 + p.ph) * 0.04, lp);
-        var popS = 1, jumpY = 0;
+        var popS = 1, jumpY = 0, shakeX = 0;
         if (p.popStart > 0){
           var prog = (now - p.popStart) / 480;
           if (prog >= 1) p.popStart = -1;
@@ -757,15 +810,47 @@
             jumpY = -20 * wave;
           }
         }
-        p.sx = cx + (fx - cx) * zoomCur;
-        p.sy = midY + (fy + bobY + jumpY - midY) * zoomCur;
+        /* idle life: random little hop or wiggle, staggered per frog */
+        if (!reduced && !partyOn && lp < 0.5){
+          if (p.hopStart < 0 && time > p.nextHop){ p.hopStart = now; p.nextHop = time + 2.5 + Math.random()*6.5; }
+          if (p.wigStart < 0 && time > p.nextWig){ p.wigStart = now; p.nextWig = time + 3 + Math.random()*7; }
+        }
+        if (p.hopStart > 0){
+          var hp2 = (now - p.hopStart) / 520;
+          if (hp2 >= 1) p.hopStart = -1;
+          else { var hw = Math.sin(Math.PI * hp2); jumpY -= 13 * hw; popS *= 1 + 0.14 * hw; squash += 0.06 * Math.sin(Math.PI*2*hp2); }
+        }
+        if (p.wigStart > 0){
+          var wgP = (now - p.wigStart) / 620;
+          if (wgP >= 1) p.wigStart = -1;
+          else { tilt += Math.sin(wgP * Math.PI * 4) * 0.16 * Math.sin(Math.PI * wgP); shakeX += Math.sin(wgP * Math.PI * 4) * 2.2 * Math.sin(Math.PI * wgP); }
+        }
+        /* PARTY: every frog bounces + shakes + squeezes on the beat, staggered */
+        if (partyOn){
+          var beat = time * 7.4 + p.ph * 2.2 + p.layer * 0.55;
+          var bounce = Math.abs(Math.sin(beat));
+          jumpY -= bounce * 22 * partyEnv;
+          shakeX += Math.sin(time * 30 + p.ph * 6) * 4.5 * partyEnv;
+          tilt += Math.sin(beat * 2) * 0.14 * partyEnv;
+          squash += Math.sin(beat * 2 + 0.6) * 0.13 * partyEnv;
+          popS *= 1 + bounce * 0.10 * partyEnv;
+          bobY *= 0.4;
+        }
+        p.sx = cx + (fx + shakeX - cx) * zoomCur + worldShakeX;
+        p.sy = midY + (fy + bobY + jumpY - midY) * zoomCur + worldShakeY;
         p.sr = Math.max(dw, dh) * 0.36 * zoomCur * popS;
         p.sz = lerp(it.z, 0, lp);
         if (alpha <= 0.02 || fw < 2) continue;
+        /* light-sweep glow passing behind the frog */
+        if (sweepOn && Math.abs((fy + bobY) - sweepY) < 52){
+          ctx.save(); ctx.globalAlpha = 0.16 * Math.min(1, alpha);
+          ctx.fillStyle = '#fff6c8';
+          ctx.beginPath(); ctx.arc(fx + shakeX, fy + bobY + jumpY, fw*0.62, 0, Math.PI*2); ctx.fill(); ctx.restore();
+        }
         ctx.save();
         ctx.globalAlpha = Math.min(1, alpha);
         if (form.ready){
-          ctx.translate(fx, fy + bobY + jumpY);
+          ctx.translate(fx + shakeX, fy + bobY + jumpY);
           ctx.rotate(tilt);
           ctx.scale(popS * (1 + (1 - squash) * 0.7), popS * squash);
           ctx.drawImage(form.img, -dw/2, -dh/2, dw, dh);
@@ -776,10 +861,17 @@
         ctx.restore();
       } else if (morph < 0.9) {
         var fade = 1 - morph / 0.9;
-        var tw = 0.55 + 0.45 * Math.sin(time * p.sp * 2 + p.ph);
+        var twSpeed = partyOn ? 11 : 2;
+        var tw = 0.55 + 0.45 * Math.sin(time * p.sp * twSpeed + p.ph * (partyOn ? 3 : 1));
+        var sweepBoost = (sweepOn && Math.abs(it.y - sweepY) < 44) ? 0.55 : 0;
+        var drawCol = p.col;
+        if (partyOn){
+          var palette = theme.lights.concat(ORN_COLORS);
+          drawCol = palette[Math.floor(time*7 + p.ph*4) % palette.length];
+        }
         ctx.save();
-        ctx.globalAlpha = Math.max(0, tw * depth) * fade;
-        ctx.fillStyle = p.col;
+        ctx.globalAlpha = Math.max(0, Math.min(1, tw * depth + sweepBoost)) * fade;
+        ctx.fillStyle = drawCol;
         if (it.orn){
           ctx.shadowColor = p.col; ctx.shadowBlur = 11;
           if (p.crystal){
@@ -798,10 +890,31 @@
           }
         } else {
           ctx.beginPath();
-          ctx.arc(it.x, it.y, p.size * it.scale, 0, Math.PI*2);
+          ctx.arc(it.x, it.y, p.size * it.scale * (1 + sweepBoost*0.6 + (partyOn ? 0.25*Math.sin(time*9+p.ph) : 0)), 0, Math.PI*2);
           ctx.fill();
         }
         ctx.restore();
+        /* ornament sparkle: occasional 4-point star flash */
+        if (it.orn && !reduced){
+          if (p.sparkStart < 0 && time > p.nextSpark){ p.sparkStart = now; p.nextSpark = time + 2.5 + Math.random()*5.5; }
+          if (p.sparkStart > 0){
+            var skP = (now - p.sparkStart) / 480;
+            if (skP >= 1) p.sparkStart = -1;
+            else {
+              var skA = Math.sin(Math.PI * skP);
+              var skR = (7 + p.size*2.2) * skA;
+              ctx.save();
+              ctx.globalAlpha = skA * 0.95 * fade;
+              ctx.strokeStyle = '#ffffff'; ctx.fillStyle = '#ffffff';
+              ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 8;
+              ctx.translate(it.x, it.y);
+              ctx.beginPath();
+              ctx.moveTo(0,-skR); ctx.quadraticCurveTo(1.2,-1.2, skR,0); ctx.quadraticCurveTo(1.2,1.2, 0,skR); ctx.quadraticCurveTo(-1.2,1.2, -skR,0); ctx.quadraticCurveTo(-1.2,-1.2, 0,-skR);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
       }
     }
     ctx.globalAlpha = 1; ctx.shadowBlur = 0;
@@ -821,7 +934,12 @@
     var notch = heartPoint(0, HEART_COUNT, heartCx, heartCy, heartUnit);
     var starX = lerp(cx, notch.x, morph);
     var starY = lerp(topY - 14, notch.y - heartFw * 0.52, morph);
-    var starR = lerp(15 * (1 + 0.08 * Math.sin(time * 2.2)), 13, morph);
+    var starPulse = partyOn ? (1 + 0.28 * Math.abs(Math.sin(time*7.4)) * partyEnv) : 1;
+    var starR = lerp(15 * (1 + 0.08 * Math.sin(time * 2.2)), 13, morph) * starPulse;
+    /* remember screen-space star centre for tap detection (generous halo radius) */
+    starSX = cx + (starX - cx) * zoomCur + worldShakeX;
+    starSY = midY + (starY - midY) * zoomCur + worldShakeY;
+    starSR = Math.max(34, starR * 2.6 * zoomCur);
     if (morph < 0.55){
       ctx.save(); ctx.globalAlpha = 1 - morph / 0.55;
       drawFlameStar(starX, starY, starR, time, theme.star);
@@ -833,8 +951,51 @@
       ctx.restore();
     }
 
+    /* visible sweep band travelling down */
+    if (sweepOn){
+      var swGrad = ctx.createLinearGradient(0, sweepY-26, 0, sweepY+26);
+      swGrad.addColorStop(0,'rgba(255,240,180,0)');
+      swGrad.addColorStop(0.5,'rgba(255,240,180,.13)');
+      swGrad.addColorStop(1,'rgba(255,240,180,0)');
+      ctx.fillStyle = swGrad;
+      ctx.fillRect(cx - maxR*1.25, sweepY-26, maxR*2.5, 52);
+    }
+    /* party light wash: fast colour pulse over the tree */
+    if (partyOn){
+      ctx.save();
+      ctx.globalAlpha = 0.06 + 0.05*Math.sin(time*14);
+      ctx.fillStyle = theme.lights[Math.floor(time*6) % theme.lights.length];
+      ctx.beginPath(); ctx.arc(cx, midY, treeH*0.72, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore();
     /* ---- end of world ---- */
+
+    /* meteors (screen space) */
+    for (i = meteors.length - 1; i >= 0; i--){
+      var mt = meteors[i];
+      mt.x += mt.vx; mt.y += mt.vy; mt.life -= 0.012;
+      if (mt.life <= 0 || mt.x < -80 || mt.y > H*0.7){ meteors.splice(i,1); continue; }
+      var tail = 52;
+      var mg = ctx.createLinearGradient(mt.x, mt.y, mt.x - mt.vx*tail*0.18, mt.y - mt.vy*tail*0.18);
+      mg.addColorStop(0,'rgba(255,255,255,'+(0.9*mt.life)+')');
+      mg.addColorStop(1,'rgba(255,255,255,0)');
+      ctx.strokeStyle = mg; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(mt.x, mt.y); ctx.lineTo(mt.x - mt.vx*9, mt.y - mt.vy*9); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,'+mt.life+')';
+      ctx.beginPath(); ctx.arc(mt.x, mt.y, 1.8, 0, Math.PI*2); ctx.fill();
+    }
+    /* star rain */
+    for (i = starRain.length - 1; i >= 0; i--){
+      var rn = starRain[i];
+      rn.y += rn.vy; rn.x += rn.vx; rn.life -= 0.006;
+      if (rn.life <= 0 || rn.y > H*0.92){ starRain.splice(i,1); continue; }
+      ctx.globalAlpha = Math.max(0, rn.life) * 0.9;
+      ctx.fillStyle = rn.col; ctx.shadowColor = rn.col; ctx.shadowBlur = 7;
+      ctx.beginPath(); ctx.arc(rn.x, rn.y, rn.size, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
 
     /* burst sparks (screen space) */
     for (i = sparks.length - 1; i >= 0; i--){
@@ -859,6 +1020,24 @@
   function canvasPos(e){
     var rect = canvas.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+  function triggerParty(now){
+    partyStart = now;
+    partyUntil = now + PARTY_MS;
+    burst(starSX, starSY, 70);
+    setTimeout(function(){ burst(W/2, H*0.36, 50); }, 220);
+    setTimeout(function(){ burst(W/2 + (Math.random()-0.5)*120, H*0.55, 40); }, 650);
+    partySound();
+    /* also give every frog a staggered pop so the start reads instantly */
+    treeFrogs.forEach(function(f, idx){ f.popStart = now + (idx % 12) * 28; });
+  }
+  function tapStar(x, y, now){
+    var dx = x - starSX, dy = y - starSY;
+    if (dx*dx + dy*dy <= starSR * starSR){
+      triggerParty(now);
+      return true;
+    }
+    return false;
   }
   function tapFrog(x, y, now){
     var best = null;
@@ -914,7 +1093,9 @@
     if (pointers.size < 2) pinchStartDist = 0;
     if (wasTap){
       var pos = canvasPos(e);
-      if (!tapFrog(pos.x, pos.y, performance.now())) burst(pos.x, pos.y, 46);
+      var nowTap = performance.now();
+      if (tapStar(pos.x, pos.y, nowTap)) { /* party, no speech bubble */ }
+      else if (!tapFrog(pos.x, pos.y, nowTap)) burst(pos.x, pos.y, 46);
     }
   }
   canvas.addEventListener('pointerup', endPointer);
@@ -1036,8 +1217,10 @@
     if (e.key === 'Escape') wishWrap.classList.remove('show');
   });
 
-  /* ================= background music: Jingle Bells via WebAudio ================= */
-  var NOTE = { C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392.00, A4:440.00, B4:493.88, C5:523.25, D5:587.33, E5:659.25, G3:196.00 };
+  /* ================= background music: party Jingle Bells via WebAudio =================
+     Same tune, but faster + punchier: four-on-the-floor kick, hats, snare/clap,
+     a bouncing octave bass and a bright square-ish lead with octave sparkle. */
+  var NOTE = { C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392.00, A4:440.00, B4:493.88, C5:523.25, D5:587.33, E5:659.25, G3:196.00, E3:164.81, G4o:784.00 };
   var MELODY = [
     ['E4',1],['E4',1],['E4',2], ['E4',1],['E4',1],['E4',2],
     ['E4',1],['G4',1],['C4',1.5],['D4',0.5],['E4',4],
@@ -1048,62 +1231,155 @@
     ['F4',1],['F4',1],['F4',1.5],['F4',0.5], ['F4',1],['E4',1],['E4',1],['E4',1],
     ['G4',1],['G4',1],['F4',1],['D4',1], ['C4',4]
   ];
-  var BASS = [130.81,130.81,174.61,130.81, 174.61,130.81,196.00,130.81,
-              130.81,130.81,174.61,130.81, 174.61,130.81,196.00,130.81];
+  /* driving bass roots (one per bar-ish), played as bouncing 8ths: root-root-octave-fifth */
+  var BASS = [130.81,130.81,174.61,130.81, 196.00,164.81,130.81,146.83,
+              174.61,130.81,174.61,130.81, 196.00,130.81,196.00,130.81];
   var audioCtx = null, musicWanted = true, musicOn = false, musicTimer = null;
-  var noteIdx = 0, nextTime = 0, bassTime = 0, barIdx = 0;
-  var BEAT = 0.34;
+  var noteIdx = 0, nextTime = 0, bassTime = 0, barIdx = 0, drumTime = 0, drumStep = 0, bassStep = 0;
+  var BEAT = 0.26; /* ~ party tempo, was 0.34 */
   var musicBtn = document.getElementById('musicBtn');
+  var masterGain = null, noiseBuf = null;
+  function ensureMaster(){
+    if (!masterGain){ masterGain = audioCtx.createGain(); masterGain.gain.value = 0.9; masterGain.connect(audioCtx.destination); }
+    if (!noiseBuf){
+      var len = Math.floor(audioCtx.sampleRate * 0.5);
+      noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      var data = noiseBuf.getChannelData(0);
+      for (var i = 0; i < len; i++) data[i] = Math.random()*2 - 1;
+    }
+  }
+  function dest(){ return masterGain || audioCtx.destination; }
 
   function playNote(freq, t, dur){
+    /* bright, short, bouncy lead: square-ish + octave sparkle, staccato */
+    var sdur = Math.min(dur * 0.82, 0.34);
     var osc = audioCtx.createOscillator();
     var gain = audioCtx.createGain();
-    osc.type = 'triangle';
+    osc.type = 'square';
     osc.frequency.value = freq;
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.20, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.95);
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.start(t); osc.stop(t + dur);
+    gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + sdur);
+    osc.connect(gain); gain.connect(dest());
+    osc.start(t); osc.stop(t + sdur + 0.02);
+    var oscT = audioCtx.createOscillator();
+    var gainT = audioCtx.createGain();
+    oscT.type = 'triangle'; oscT.frequency.value = freq;
+    gainT.gain.setValueAtTime(0.16, t);
+    gainT.gain.exponentialRampToValueAtTime(0.001, t + sdur);
+    oscT.connect(gainT); gainT.connect(dest());
+    oscT.start(t); oscT.stop(t + sdur + 0.02);
     var osc2 = audioCtx.createOscillator();
     var gain2 = audioCtx.createGain();
     osc2.type = 'sine'; osc2.frequency.value = freq * 2;
-    gain2.gain.setValueAtTime(0.05, t);
-    gain2.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.5);
-    osc2.connect(gain2); gain2.connect(audioCtx.destination);
-    osc2.start(t); osc2.stop(t + dur * 0.5);
+    gain2.gain.setValueAtTime(0.06, t);
+    gain2.gain.exponentialRampToValueAtTime(0.001, t + sdur * 0.6);
+    osc2.connect(gain2); gain2.connect(dest());
+    osc2.start(t); osc2.stop(t + sdur * 0.6 + 0.02);
+    /* sleigh-bell jingle on every note */
+    var bell = audioCtx.createOscillator();
+    var bg = audioCtx.createGain();
+    bell.type = 'sine'; bell.frequency.value = 6200 + Math.random()*800;
+    bg.gain.setValueAtTime(0.028, t);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    bell.connect(bg); bg.connect(dest());
+    bell.start(t); bell.stop(t + 0.08);
   }
   function playBass(freq, t, dur){
     var osc = audioCtx.createOscillator();
     var gain = audioCtx.createGain();
-    osc.type = 'sine';
+    osc.type = 'sawtooth';
     osc.frequency.value = freq;
+    var flt = audioCtx.createBiquadFilter(); flt.type = 'lowpass'; flt.frequency.value = 620; flt.Q.value = 2;
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.07, t + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.9);
-    osc.connect(gain); gain.connect(audioCtx.destination);
+    gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.92);
+    osc.connect(flt); flt.connect(gain); gain.connect(dest());
     osc.start(t); osc.stop(t + dur);
+    var sub = audioCtx.createOscillator(); var sg = audioCtx.createGain();
+    sub.type = 'sine'; sub.frequency.value = freq;
+    sg.gain.setValueAtTime(0.09, t); sg.gain.exponentialRampToValueAtTime(0.001, t + dur*0.92);
+    sub.connect(sg); sg.connect(dest()); sub.start(t); sub.stop(t + dur);
+  }
+  function playKick(t){
+    var o = audioCtx.createOscillator(); var g = audioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(155, t);
+    o.frequency.exponentialRampToValueAtTime(44, t + 0.11);
+    g.gain.setValueAtTime(0.52, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
+    o.connect(g); g.connect(dest()); o.start(t); o.stop(t + 0.22);
+  }
+  function playHat(t, open){
+    var src = audioCtx.createBufferSource(); src.buffer = noiseBuf;
+    var hp = audioCtx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7200;
+    var g = audioCtx.createGain();
+    var d = open ? 0.14 : 0.045;
+    g.gain.setValueAtTime(open ? 0.11 : 0.085, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    src.connect(hp); hp.connect(g); g.connect(dest());
+    src.start(t); src.stop(t + d + 0.02);
+  }
+  function playSnare(t){
+    var src = audioCtx.createBufferSource(); src.buffer = noiseBuf;
+    var bp = audioCtx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = 0.8;
+    var g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.20, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+    src.connect(bp); bp.connect(g); g.connect(dest());
+    src.start(t); src.stop(t + 0.15);
+    var o = audioCtx.createOscillator(); var og = audioCtx.createGain();
+    o.type = 'triangle'; o.frequency.value = 185;
+    og.gain.setValueAtTime(0.12, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    o.connect(og); og.connect(dest()); o.start(t); o.stop(t + 0.09);
+    /* clap layer: two quick noise bursts */
+    [0.012, 0.028].forEach(function(off){
+      var s2 = audioCtx.createBufferSource(); s2.buffer = noiseBuf;
+      var b2 = audioCtx.createBiquadFilter(); b2.type = 'bandpass'; b2.frequency.value = 1300;
+      var g2 = audioCtx.createGain(); g2.gain.setValueAtTime(0.08, t+off); g2.gain.exponentialRampToValueAtTime(0.001, t+off+0.05);
+      s2.connect(b2); b2.connect(g2); g2.connect(dest()); s2.start(t+off); s2.stop(t+off+0.06);
+    });
+  }
+  function playDrumStep(step, t){
+    var s8 = step % 8; /* 8 eighth-steps per 4-beat bar */
+    if (s8 % 2 === 0) playKick(t);                 /* four on the floor */
+    if (s8 === 2 || s8 === 6) playSnare(t);        /* backbeat */
+    playHat(t, s8 % 2 === 1);                      /* closed on beat, open offbeat */
+    if (step % 32 === 31) playHat(t, true);
   }
   function schedule(){
     if (!musicOn) return;
+    ensureMaster();
     while (nextTime < audioCtx.currentTime + 0.35){
       var item = MELODY[noteIdx % MELODY.length];
-      playNote(NOTE[item[0]], nextTime, item[1] * BEAT);
+      /* every 4th loop, lift the lead an octave for a party lift */
+      var lift = (Math.floor(noteIdx / MELODY.length) % 2 === 1) ? 2 : 1;
+      playNote(NOTE[item[0]] * (item[1] >= 2 ? lift : 1), nextTime, item[1] * BEAT);
       nextTime += item[1] * BEAT;
       noteIdx++;
-      if (noteIdx % MELODY.length === 0) nextTime += BEAT * 2;
+      if (noteIdx % MELODY.length === 0) nextTime += BEAT * 1;
     }
     while (bassTime < audioCtx.currentTime + 0.35){
-      playBass(BASS[barIdx % BASS.length], bassTime, BEAT * 4);
-      barIdx++;
-      bassTime += BEAT * 4;
+      var root = BASS[barIdx % BASS.length];
+      var pat = [1, 1, 2, 1, 1, 1.5, 2, 1]; /* bouncing 8th pattern multipliers */
+      var mult = pat[bassStep % 8];
+      playBass(root * mult, bassTime, BEAT * 0.5);
+      bassStep++;
+      if (bassStep % 8 === 0) barIdx++;
+      bassTime += BEAT * 0.5;
     }
-    musicTimer = setTimeout(schedule, 120);
+    while (drumTime < audioCtx.currentTime + 0.35){
+      /* drums drop out for the very first bar so the tune lands first */
+      if (drumStep >= 8) playDrumStep(drumStep, drumTime);
+      drumStep++;
+      drumTime += BEAT * 0.5;
+    }
+    musicTimer = setTimeout(schedule, 100);
   }
   function updateMusicBtn(){
     musicBtn.classList.toggle('on', musicWanted);
     musicBtn.setAttribute('aria-pressed', String(musicWanted));
-    musicBtn.textContent = musicWanted ? '🎵 圣诞音乐开着' : '🎵 圣诞音乐关了';
+    musicBtn.textContent = musicWanted ? '🎵 派对圣诞乐开着' : '🎵 音乐关了';
   }
   function startMusic(){
     if (!musicWanted || musicOn) return;
@@ -1116,14 +1392,39 @@
       return;
     }
     musicOn = true;
-    noteIdx = 0; barIdx = 0;
+    ensureMaster();
+    noteIdx = 0; barIdx = 0; drumStep = 0; bassStep = 0;
     nextTime = audioCtx.currentTime + 0.08;
     bassTime = nextTime;
+    drumTime = nextTime;
     schedule();
   }
   function stopMusic(){
     musicOn = false;
     clearTimeout(musicTimer);
+  }
+  function partySound(){
+    /* drum fill + riser when the star is tapped, even if music was already playing */
+    if (!audioCtx) return;
+    if (audioCtx.state === 'suspended'){ audioCtx.resume(); }
+    ensureMaster();
+    var t0 = audioCtx.currentTime + 0.02;
+    for (var k = 0; k < 8; k++){
+      playKick(t0 + k * 0.09);
+      if (k % 2 === 0) playSnare(t0 + k * 0.09);
+      playHat(t0 + k * 0.09, k === 7);
+    }
+    var riser = audioCtx.createOscillator(); var rg = audioCtx.createGain();
+    riser.type = 'sawtooth';
+    riser.frequency.setValueAtTime(220, t0);
+    riser.frequency.exponentialRampToValueAtTime(880, t0 + 0.55);
+    var rf = audioCtx.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 1800;
+    rg.gain.setValueAtTime(0.001, t0);
+    rg.gain.linearRampToValueAtTime(0.06, t0 + 0.4);
+    rg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.6);
+    riser.connect(rf); rf.connect(rg); rg.connect(dest());
+    riser.start(t0); riser.stop(t0 + 0.62);
+    playKick(t0 + 0.62); playSnare(t0 + 0.62);
   }
   function popSound(){
     if (!audioCtx || !musicOn) return;
