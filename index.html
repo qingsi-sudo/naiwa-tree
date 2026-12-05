@@ -284,7 +284,7 @@
   </div>
 </div>
 
-<audio id="bgMusic" src="yu-ai-sifeng.mp3" loop autoplay preload="auto" aria-hidden="true" style="display:none"></audio>
+<audio id="bgMusic" src="yu-ai-sifeng.mp3" loop autoplay preload="auto" playsinline webkit-playsinline aria-hidden="true" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none"></audio>
 
 <footer>整棵树都是奶蛙变的 — 五种形象随便换，点哪一只都行，它们有话跟你说。</footer>
 
@@ -1425,10 +1425,27 @@
     else if (musicPlaying) musicBtn.textContent = '🎵 雨爱（司凤版）开着';
     else musicBtn.textContent = '🎵 雨爱（司凤版）待开启 · 点一下页面';
   }
-  function tryPlayMusic(){
-    if (!musicWanted || !bgAudio || playPending) return;
+  function tryPlayMusic(fromGesture){
+    if (!musicWanted || !bgAudio) return;
     if (!bgAudio.paused && !bgAudio.ended) { updateMusicBtn(); return; }
+    /* The playPending guard exists so overlapping ASYNC retries (load,
+       pageshow, canplay...) don't pile up play() calls. It must never
+       block a call made synchronously inside a real user gesture:
+       mobile browsers only honour play() issued in the gesture
+       handler's own call stack, so a gesture attempt resets the guard
+       and fires immediately instead of waiting for a Promise. */
+    if (playPending && !fromGesture) return;
     try {
+      if (fromGesture){
+        playPending = false;
+        /* belt and braces against any default-muted state */
+        bgAudio.muted = false;
+        bgAudio.volume = 1;
+        /* mobile browsers often refuse to preload: if the data isn't
+           there yet, kick the load off synchronously, THEN play() in
+           the same gesture call stack */
+        if (bgAudio.readyState < 2) { try { bgAudio.load(); } catch (e2) {} }
+      }
       playPending = true;
       var p = bgAudio.play();
       if (p && p.then){
@@ -1443,7 +1460,10 @@
       } else { playPending = false; }
     } catch (e) { playPending = false; }
   }
-  function startMusic(){ tryPlayMusic(); }
+  /* startMusic is only ever invoked from the music button's own click
+     handler -- i.e. synchronously inside a genuine user gesture -- so
+     it takes the gesture path too. */
+  function startMusic(){ tryPlayMusic(true); }
   function stopMusic(){ if (bgAudio) bgAudio.pause(); }
   if (bgAudio){
     bgAudio.addEventListener('playing', function(){ musicPlaying = true; updateMusicBtn(); });
@@ -1563,7 +1583,7 @@
   function gestureFallback(e){
     var t = e && e.target;
     if (t && musicBtn && (t === musicBtn || (musicBtn.contains && musicBtn.contains(t)))) return;
-    if (musicWanted && bgAudio && bgAudio.paused) tryPlayMusic();
+    if (musicWanted && bgAudio && bgAudio.paused) tryPlayMusic(true);
   }
   window.addEventListener('pointerdown', function(e){
     gestureFallback(e);
@@ -1572,6 +1592,18 @@
   window.addEventListener('touchstart', function(e){
     gestureFallback(e);
   }, { passive: true });
+  /* Some mobile browsers grant gesture activation unreliably for
+     pointerdown/touchstart but reliably for touchend/click, so all
+     four are wired up. Every handler calls play() synchronously in
+     its own stack -- no setTimeout, no rAF, no Promise in between.
+     Repeat firings are harmless: once the element is playing, the
+     paused check above turns them into no-ops. */
+  window.addEventListener('touchend', function(e){
+    gestureFallback(e);
+  }, { passive: true });
+  window.addEventListener('click', function(e){
+    gestureFallback(e);
+  });
 
   /* ================= go ================= */
   /* Autoplay, pushed to the limit browsers allow: preload the file up
