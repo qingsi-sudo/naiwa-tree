@@ -175,6 +175,18 @@
     position:relative;z-index:5;
   }
 
+  /* Bilibili player used as invisible background audio only:
+     2x2px, fully transparent, no pointer events, tucked in the corner
+     under everything -- nobody can see it or tap it */
+  .bili-hidden{
+    position:fixed;left:0;bottom:0;z-index:-1;
+    width:2px;height:2px;overflow:hidden;
+    opacity:0;pointer-events:none;
+  }
+  .bili-hidden iframe{
+    width:2px;height:2px;border:0;display:block;
+  }
+
   .wish-wrap{
     position:fixed;inset:0;z-index:20;display:none;
     align-items:center;justify-content:center;padding:1.2rem;
@@ -257,9 +269,13 @@
     <button class="btn heart" id="heartBtn" type="button" aria-pressed="false">♡ 变爱心</button>
     <button class="btn" id="zoomBtn" type="button" aria-pressed="false">🔍 放大看看</button>
     <button class="btn" id="burstBtn" type="button">✨ 撒一把星光</button>
-    <button class="btn on" id="musicBtn" type="button" aria-pressed="true">🎵 派对圣诞乐开着</button>
+    <button class="btn on" id="musicBtn" type="button" aria-pressed="true">🎵 雨爱（司凤版）开着</button>
     <button class="btn on" id="snowBtn" type="button" aria-pressed="true">❄️ 下雪中</button>
   </div>
+</div>
+
+<div class="bili-hidden" aria-hidden="true">
+  <iframe id="biliPlayer" title="雨爱（司凤版）背景音频" allow="autoplay; encrypted-media" referrerpolicy="no-referrer" tabindex="-1"></iframe>
 </div>
 
 <footer>整棵树都是奶蛙变的 — 五种形象随便换，点哪一只都行，它们有话跟你说。</footer>
@@ -1217,29 +1233,69 @@
     if (e.key === 'Escape') wishWrap.classList.remove('show');
   });
 
-  /* ================= background music: party Jingle Bells via WebAudio =================
-     Same tune, but faster + punchier: four-on-the-floor kick, hats, snare/clap,
-     a bouncing octave bass and a bright square-ish lead with octave sparkle. */
-  var NOTE = { C4:261.63, D4:293.66, E4:329.63, F4:349.23, G4:392.00, A4:440.00, B4:493.88, C5:523.25, D5:587.33, E5:659.25, G3:196.00, E3:164.81, G4o:784.00 };
-  var MELODY = [
-    ['E4',1],['E4',1],['E4',2], ['E4',1],['E4',1],['E4',2],
-    ['E4',1],['G4',1],['C4',1.5],['D4',0.5],['E4',4],
-    ['F4',1],['F4',1],['F4',1.5],['F4',0.5], ['F4',1],['E4',1],['E4',1],['E4',1],
-    ['E4',1],['D4',1],['D4',1],['E4',1], ['D4',2],['G4',2],
-    ['E4',1],['E4',1],['E4',2], ['E4',1],['E4',1],['E4',2],
-    ['E4',1],['G4',1],['C4',1.5],['D4',0.5],['E4',4],
-    ['F4',1],['F4',1],['F4',1.5],['F4',0.5], ['F4',1],['E4',1],['E4',1],['E4',1],
-    ['G4',1],['G4',1],['F4',1],['D4',1], ['C4',4]
-  ];
-  /* driving bass roots (one per bar-ish), played as bouncing 8ths: root-root-octave-fifth */
-  var BASS = [130.81,130.81,174.61,130.81, 196.00,164.81,130.81,146.83,
-              174.61,130.81,174.61,130.81, 196.00,130.81,196.00,130.81];
-  var audioCtx = null, musicWanted = true, musicOn = false, musicTimer = null;
-  var noteIdx = 0, nextTime = 0, bassTime = 0, barIdx = 0, drumTime = 0, drumStep = 0, bassStep = 0;
-  var BEAT = 0.26; /* ~ party tempo, was 0.34 */
+  /* ================= background music: hidden Bilibili player =================
+     The real recording plays through Bilibili's official embed for
+     BV1faak6AEzm -- 《雨爱（司凤版）》, UP 主“随遇而安”, 2:20. No audio
+     file is hosted on this page and NO melody is synthesised.
+     The iframe is invisible (2x2px, transparent, pointer-events:none,
+     behind everything) and acts purely as background audio.
+     On page load, if the music switch is on, the iframe src is set with
+     autoplay=1 immediately to try autoplaying; if the browser blocks
+     sound before any user gesture, the first tap/click anywhere reloads
+     it once so playback starts then (no prompt shown). While music is
+     on, a ~145s timer reloads the iframe to approximate looping the
+     2:20 video. The music button toggles: on = load & play, off = clear
+     the src completely to stop.
+     The small WebAudio section below is ONLY for tap sound effects
+     (the star-tap party drum fill and the frog "pop") -- never music. */
+  var BILI_BASE = 'https://player.bilibili.com/player.html?bvid=BV1faak6AEzm&danmaku=0';
+  var BILI_AUTOPLAY = BILI_BASE + '&autoplay=1';
+  var BILI_LOOP_MS = 145000; /* video is 2:20; reload a touch after it ends */
+  var biliPlayer = document.getElementById('biliPlayer');
   var musicBtn = document.getElementById('musicBtn');
-  var masterGain = null, noiseBuf = null;
+  var musicWanted = true;
+  var biliLoaded = false;
+  var biliGestureRetried = false;
+  var biliLoopTimer = null;
+  function scheduleBiliLoop(){
+    clearTimeout(biliLoopTimer);
+    biliLoopTimer = setTimeout(function(){
+      if (musicWanted && biliLoaded){
+        biliPlayer.src = BILI_AUTOPLAY; /* reload -> plays again from the top */
+        scheduleBiliLoop();
+      }
+    }, BILI_LOOP_MS);
+  }
+  function loadBili(){
+    if (!musicWanted || biliLoaded) return;
+    biliLoaded = true;
+    biliPlayer.src = BILI_AUTOPLAY;
+    scheduleBiliLoop();
+  }
+  function stopBili(){
+    biliLoaded = false;
+    clearTimeout(biliLoopTimer);
+    biliPlayer.removeAttribute('src');
+    biliPlayer.src = 'about:blank';
+  }
+  function updateMusicBtn(){
+    musicBtn.classList.toggle('on', musicWanted);
+    musicBtn.setAttribute('aria-pressed', String(musicWanted));
+    musicBtn.textContent = musicWanted ? '🎵 雨爱（司凤版）开着' : '🎵 雨爱（司凤版）关了';
+  }
+  function startMusic(){ loadBili(); }
+  function stopMusic(){ stopBili(); }
+  musicBtn.addEventListener('click', function(){
+    musicWanted = !musicWanted;
+    if (musicWanted) startMusic(); else stopMusic();
+    updateMusicBtn();
+  });
+  updateMusicBtn();
+
+  /* ================= sound effects only (no music) ================= */
+  var audioCtx = null, masterGain = null, noiseBuf = null;
   function ensureMaster(){
+    if (!audioCtx) return;
     if (!masterGain){ masterGain = audioCtx.createGain(); masterGain.gain.value = 0.9; masterGain.connect(audioCtx.destination); }
     if (!noiseBuf){
       var len = Math.floor(audioCtx.sampleRate * 0.5);
@@ -1248,59 +1304,15 @@
       for (var i = 0; i < len; i++) data[i] = Math.random()*2 - 1;
     }
   }
+  function ensureSfx(){
+    if (!audioCtx){
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (err) { return false; }
+    }
+    if (audioCtx.state === 'suspended'){ audioCtx.resume(); }
+    ensureMaster();
+    return true;
+  }
   function dest(){ return masterGain || audioCtx.destination; }
-
-  function playNote(freq, t, dur){
-    /* bright, short, bouncy lead: square-ish + octave sparkle, staccato */
-    var sdur = Math.min(dur * 0.82, 0.34);
-    var osc = audioCtx.createOscillator();
-    var gain = audioCtx.createGain();
-    osc.type = 'square';
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.075, t + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + sdur);
-    osc.connect(gain); gain.connect(dest());
-    osc.start(t); osc.stop(t + sdur + 0.02);
-    var oscT = audioCtx.createOscillator();
-    var gainT = audioCtx.createGain();
-    oscT.type = 'triangle'; oscT.frequency.value = freq;
-    gainT.gain.setValueAtTime(0.16, t);
-    gainT.gain.exponentialRampToValueAtTime(0.001, t + sdur);
-    oscT.connect(gainT); gainT.connect(dest());
-    oscT.start(t); oscT.stop(t + sdur + 0.02);
-    var osc2 = audioCtx.createOscillator();
-    var gain2 = audioCtx.createGain();
-    osc2.type = 'sine'; osc2.frequency.value = freq * 2;
-    gain2.gain.setValueAtTime(0.06, t);
-    gain2.gain.exponentialRampToValueAtTime(0.001, t + sdur * 0.6);
-    osc2.connect(gain2); gain2.connect(dest());
-    osc2.start(t); osc2.stop(t + sdur * 0.6 + 0.02);
-    /* sleigh-bell jingle on every note */
-    var bell = audioCtx.createOscillator();
-    var bg = audioCtx.createGain();
-    bell.type = 'sine'; bell.frequency.value = 6200 + Math.random()*800;
-    bg.gain.setValueAtTime(0.028, t);
-    bg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-    bell.connect(bg); bg.connect(dest());
-    bell.start(t); bell.stop(t + 0.08);
-  }
-  function playBass(freq, t, dur){
-    var osc = audioCtx.createOscillator();
-    var gain = audioCtx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.value = freq;
-    var flt = audioCtx.createBiquadFilter(); flt.type = 'lowpass'; flt.frequency.value = 620; flt.Q.value = 2;
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.92);
-    osc.connect(flt); flt.connect(gain); gain.connect(dest());
-    osc.start(t); osc.stop(t + dur);
-    var sub = audioCtx.createOscillator(); var sg = audioCtx.createGain();
-    sub.type = 'sine'; sub.frequency.value = freq;
-    sg.gain.setValueAtTime(0.09, t); sg.gain.exponentialRampToValueAtTime(0.001, t + dur*0.92);
-    sub.connect(sg); sg.connect(dest()); sub.start(t); sub.stop(t + dur);
-  }
   function playKick(t){
     var o = audioCtx.createOscillator(); var g = audioCtx.createGain();
     o.type = 'sine';
@@ -1332,7 +1344,6 @@
     o.type = 'triangle'; o.frequency.value = 185;
     og.gain.setValueAtTime(0.12, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
     o.connect(og); og.connect(dest()); o.start(t); o.stop(t + 0.09);
-    /* clap layer: two quick noise bursts */
     [0.012, 0.028].forEach(function(off){
       var s2 = audioCtx.createBufferSource(); s2.buffer = noiseBuf;
       var b2 = audioCtx.createBiquadFilter(); b2.type = 'bandpass'; b2.frequency.value = 1300;
@@ -1340,74 +1351,9 @@
       s2.connect(b2); b2.connect(g2); g2.connect(dest()); s2.start(t+off); s2.stop(t+off+0.06);
     });
   }
-  function playDrumStep(step, t){
-    var s8 = step % 8; /* 8 eighth-steps per 4-beat bar */
-    if (s8 % 2 === 0) playKick(t);                 /* four on the floor */
-    if (s8 === 2 || s8 === 6) playSnare(t);        /* backbeat */
-    playHat(t, s8 % 2 === 1);                      /* closed on beat, open offbeat */
-    if (step % 32 === 31) playHat(t, true);
-  }
-  function schedule(){
-    if (!musicOn) return;
-    ensureMaster();
-    while (nextTime < audioCtx.currentTime + 0.35){
-      var item = MELODY[noteIdx % MELODY.length];
-      /* every 4th loop, lift the lead an octave for a party lift */
-      var lift = (Math.floor(noteIdx / MELODY.length) % 2 === 1) ? 2 : 1;
-      playNote(NOTE[item[0]] * (item[1] >= 2 ? lift : 1), nextTime, item[1] * BEAT);
-      nextTime += item[1] * BEAT;
-      noteIdx++;
-      if (noteIdx % MELODY.length === 0) nextTime += BEAT * 1;
-    }
-    while (bassTime < audioCtx.currentTime + 0.35){
-      var root = BASS[barIdx % BASS.length];
-      var pat = [1, 1, 2, 1, 1, 1.5, 2, 1]; /* bouncing 8th pattern multipliers */
-      var mult = pat[bassStep % 8];
-      playBass(root * mult, bassTime, BEAT * 0.5);
-      bassStep++;
-      if (bassStep % 8 === 0) barIdx++;
-      bassTime += BEAT * 0.5;
-    }
-    while (drumTime < audioCtx.currentTime + 0.35){
-      /* drums drop out for the very first bar so the tune lands first */
-      if (drumStep >= 8) playDrumStep(drumStep, drumTime);
-      drumStep++;
-      drumTime += BEAT * 0.5;
-    }
-    musicTimer = setTimeout(schedule, 100);
-  }
-  function updateMusicBtn(){
-    musicBtn.classList.toggle('on', musicWanted);
-    musicBtn.setAttribute('aria-pressed', String(musicWanted));
-    musicBtn.textContent = musicWanted ? '🎵 派对圣诞乐开着' : '🎵 音乐关了';
-  }
-  function startMusic(){
-    if (!musicWanted || musicOn) return;
-    if (!audioCtx){
-      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (err) { return; }
-    }
-    if (audioCtx.state === 'suspended'){
-      var p = audioCtx.resume();
-      if (p && p.then) p.then(function(){ startMusic(); });
-      return;
-    }
-    musicOn = true;
-    ensureMaster();
-    noteIdx = 0; barIdx = 0; drumStep = 0; bassStep = 0;
-    nextTime = audioCtx.currentTime + 0.08;
-    bassTime = nextTime;
-    drumTime = nextTime;
-    schedule();
-  }
-  function stopMusic(){
-    musicOn = false;
-    clearTimeout(musicTimer);
-  }
   function partySound(){
-    /* drum fill + riser when the star is tapped, even if music was already playing */
-    if (!audioCtx) return;
-    if (audioCtx.state === 'suspended'){ audioCtx.resume(); }
-    ensureMaster();
+    /* drum fill + riser when the star is tapped -- a sound effect, not music */
+    if (!ensureSfx()) return;
     var t0 = audioCtx.currentTime + 0.02;
     for (var k = 0; k < 8; k++){
       playKick(t0 + k * 0.09);
@@ -1427,7 +1373,9 @@
     playKick(t0 + 0.62); playSnare(t0 + 0.62);
   }
   function popSound(){
-    if (!audioCtx || !musicOn) return;
+    if (!audioCtx) return;
+    if (audioCtx.state === 'suspended'){ audioCtx.resume(); }
+    ensureMaster();
     var t = audioCtx.currentTime;
     var osc = audioCtx.createOscillator();
     var gain = audioCtx.createGain();
@@ -1439,16 +1387,25 @@
     osc.connect(gain); gain.connect(audioCtx.destination);
     osc.start(t); osc.stop(t + 0.15);
   }
-  musicBtn.addEventListener('click', function(){
-    musicWanted = !musicWanted;
-    if (musicWanted) startMusic(); else stopMusic();
-    updateMusicBtn();
+  /* first tap anywhere: fallback start if autoplay was blocked, and
+     unlock the sound-effect context -- browsers may require a gesture.
+     If the iframe was already loaded by the autoplay attempt, reload it
+     once inside this gesture so a blocked (silent/paused) embed starts
+     actually playing. No prompt or hint is shown either way. */
+  window.addEventListener('pointerdown', function(){
+    if (musicWanted && biliLoaded && !biliGestureRetried){
+      biliGestureRetried = true;
+      biliPlayer.src = BILI_AUTOPLAY;
+      scheduleBiliLoop();
+    } else {
+      startMusic();
+    }
+    ensureSfx();
   });
-  startMusic();
-  window.addEventListener('pointerdown', function(){ startMusic(); });
-  updateMusicBtn();
 
   /* ================= go ================= */
+  /* try to autoplay the background music right away (switch is on) */
+  loadBili();
   resize();
   buildTree();
   buildSnow();
